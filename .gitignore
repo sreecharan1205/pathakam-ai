@@ -1,0 +1,26 @@
+# --- Python virtual environment (recreated with: py -3.11 -m venv .venv) ---
+.venv/
+
+# --- Secret keys: NEVER upload these ---
+.env
+
+# --- Python temporary files ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# --- Large data, rebuilt by scripts (see requirements doc, section 13) ---
+data/raw/
+data/extracted/
+data/chunks/
+data/index/
+
+# --- App log database ---
+*.db
+*.sqlite
+
+# --- Website (frontend) files, added later ---
+node_modules/
+dist/
