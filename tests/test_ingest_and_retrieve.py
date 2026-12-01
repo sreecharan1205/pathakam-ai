@@ -1,0 +1,96 @@
+"""
+Unit tests for the ingestion and retrieval building blocks (NFR-7).
+
+HOW TO RUN (from the project folder, with (.venv) active):
+    python -m pytest -q
+
+Each test checks one small, fixed example, so it runs in a second and needs no models,
+no PDFs and no internet. If a test fails after you change some code, the code change
+broke behaviour that used to work.
+"""
+from src.ingest.chunk import chunk_page, is_heading
+from src.ingest.clean import clean_document, normalise_text
+from src.ingest.extract import page_quality
+from src.retrieve.hybrid import reciprocal_rank_fusion
+from src.retrieve.text_utils import telugu_stem, tokenize
+from src.retrieve.transliterate import detect_query_type, to_telugu_script
+
+
+# ---------- extract.py: page quality ----------
+def test_empty_page_is_detected():
+    assert page_quality("   \n 3 \n") == "empty"
+
+
+def test_clean_telugu_page_is_ok():
+    assert page_quality("తెలంగాణ ప్రభుత్వం రైతులకు పంట పెట్టుబడి సహాయాన్ని అందిస్తుంది. " * 5) == "ok"
+
+
+def test_garbled_telugu_page_is_detected():
+    garbled = "ర ైతు బాధ్ేత అబద్ాేలు చజప్పం తజలంగాణ ర ైతుల " * 10
+    assert page_quality(garbled) == "garbled"
+
+
+# ---------- clean.py ----------
+def test_invisible_characters_are_removed():
+    assert normalise_text("కిసాన్\u200c పథకం") == "కిసాన్ పథకం"
+
+
+def test_page_numbers_removed_but_table_serial_numbers_kept():
+    pages = [{"doc_id": "d", "page": 1, "text": "Title line\n1\nOld Age\n2\nWidow\n12"}]
+    cleaned, removed = clean_document(pages)
+    assert cleaned[0]["text"] == "Title line\n1\nOld Age\n2\nWidow"   # only the last "12" goes
+    assert removed == 1
+
+
+# ---------- chunk.py ----------
+def test_headings():
+    assert is_heading("3. Eligibility")
+    assert is_heading("OPERATIONAL GUIDELINES")
+    assert not is_heading("iv) All superannuated pensioners whose pension is high")
+    assert not is_heading("This is a normal sentence.")
+
+
+def test_chunks_respect_size_and_overlap():
+    text = "\n".join(f"line {i} " + "word " * 18 for i in range(60))   # ~1200 words
+    chunks, _ = chunk_page(text, target_words=350, section="")
+    sizes = [len(c["text"].split()) for c in chunks]
+    assert len(chunks) >= 3
+    assert max(sizes) <= 350 + 20                                         # never far above target
+    first_end = chunks[0]["text"].split()[-5:]
+    assert " ".join(first_end) in chunks[1]["text"]                       # overlap carried over
+
+
+def test_short_page_gives_one_chunk():
+    chunks, _ = chunk_page("A short GO page with only a few words.", 350, "")
+    assert len(chunks) == 1
+
+
+# ---------- text_utils.py: tokenizer ----------
+def test_telugu_stem_joins_word_forms():
+    assert telugu_stem("పథకంలో") == telugu_stem("పథకం")
+
+
+def test_tokenizer_numbers_and_case():
+    tokens = tokenize("PM-KISAN Rs.6,000")
+    assert "pm" in tokens and "kisan" in tokens and "6000" in tokens
+
+
+# ---------- hybrid.py: reciprocal rank fusion ----------
+def test_rrf_rewards_chunks_found_by_both_retrievers():
+    a, b, c = {"chunk_id": "a"}, {"chunk_id": "b"}, {"chunk_id": "c"}
+    fused = reciprocal_rank_fusion([[a, b], [b, c]])
+    assert [chunk["chunk_id"] for chunk, _ in fused] == ["b", "a", "c"]
+    assert abs(fused[0][1] - (1 / 62 + 1 / 61)) < 1e-9
+
+
+# ---------- transliterate.py ----------
+def test_query_types():
+    assert detect_query_type("PM-KISAN lo enta dabbu vastundi?") == "romanized_telugu"
+    assert detect_query_type("What documents do I need for Aarogyasri?") == "english"
+    assert detect_query_type("రైతు భరోసా ఎకరానికి ఎంత") == "telugu"
+    assert detect_query_type("apply చేయాలి ఎలా") == "code_mixed"
+
+
+def test_transliteration_of_common_words():
+    assert to_telugu_script("enta dabbu vastundi") == "ఎంత డబ్బు వస్తుంది"
+    assert to_telugu_script("pension") == "pension"            # English words in documents are kept

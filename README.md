@@ -40,7 +40,8 @@ Ask a question in Telugu, English, a mix of both, or Telugu typed in English let
 | 30 Nov 2026 | Scope narrowed from Telangana + Andhra Pradesh + central to **Telangana + central schemes**        | The two states have similarly named schemes with different rules (e.g. "Rythu Bharosa"). Mixing them risks answering with the wrong state's rules. |
 | 1 Dec 2026  | Dropped TS ePASS scholarships; 9 schemes instead of 10                                             | No official scheme document found, only the application portal                                                                                     |
 | 1 Dec 2026  | Mahalakshmi kept, covered only by budget speeches                                                  | Official GO PDFs for Mahalakshmi could not be downloaded; known limitation                                                                         |
-| 1 Dec 2026  | Chunks never cross a page boundary (target 350 words, 40-word overlap); median chunk is ~140 words | Every chunk cites exactly one page (UC-7); many GO and OCR pages hold under 200 words                                                              |     |
+| 1 Dec 2026  | Chunks never cross a page boundary (target 350 words, 40-word overlap); median chunk is ~140 words | Every chunk cites exactly one page (UC-7); many GO and OCR pages hold under 200 words   
+| 1 Dec 2026 | Default reranker: mmarco-mMiniLMv2 (256 tokens) instead of bge-reranker-v2-m3 | On a laptop CPU, bge-reranker took ~24 s for 20 candidates vs ~4 s for MiniLM; the response-time target (G7) rules bge out. bge kept as an option for experiment E3 |                                                           |     |
 
 ## AI tools
 
