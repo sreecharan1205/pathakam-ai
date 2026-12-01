@@ -21,7 +21,6 @@ Ask a question in Telugu, English, a mix of both, or Telugu typed in English let
 - Cheyutha pension (formerly Aasara)
 - Aarogyasri
 - Kalyana Lakshmi / Shaadi Mubarak
-- TS ePASS scholarships
 - Indiramma Indlu
 - Gruha Jyothi
 - Mahalakshmi
@@ -39,6 +38,8 @@ Ask a question in Telugu, English, a mix of both, or Telugu typed in English let
 | Date        | Decision                                                                                    | Reason                                                                                                                                             |
 | ----------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 30 Nov 2026 | Scope narrowed from Telangana + Andhra Pradesh + central to **Telangana + central schemes** | The two states have similarly named schemes with different rules (e.g. "Rythu Bharosa"). Mixing them risks answering with the wrong state's rules. |
+| 1 Dec 2026  | Dropped TS ePASS scholarships; 9 schemes instead of 10                                      | No official scheme document found, only the application portal                                                                                     |
+| 1 Dec 2026  | Mahalakshmi kept, covered only by budget speeches                                           | Official GO PDFs for Mahalakshmi could not be downloaded; known limitation                                                                         |
 
 ## AI tools
 
