@@ -22,15 +22,18 @@ class FakeAnswerer:
 
     def __init__(self, refusal_reason=None, crash=False):
         self.calls, self.refusal_reason, self.crash = 0, refusal_reason, crash
+        self.histories = []
 
-    def answer(self, question, language="auto", scheme=None):
+    def answer(self, question, language="auto", scheme=None, history=None):
         self.calls += 1
+        self.histories.append(history)
         if self.crash:
             raise RuntimeError("model exploded")
         refused = self.refusal_reason is not None
         return {
             "request_id": f"req{self.calls:05d}xyz", "question_masked": question, "query_type": "english",
-            "answer_language": "en", "scheme_filter": scheme, "retrieved": [{"chunk_id": "pmkisan_faq_p01_c01", "score": 0.9}],
+            "answer_language": "en", "scheme_filter": scheme or "PM-KISAN",
+            "standalone_question": "Who is eligible for PM-KISAN?" if history else question, "retrieved": [{"chunk_id": "pmkisan_faq_p01_c01", "score": 0.9}],
             "top_score": 0.9, "refused": refused, "refusal_reason": self.refusal_reason,
             "answer": "Refused." if refused else "PM-KISAN gives Rs.6,000 a year [1].",
             "citations": [] if refused else [{"n": 1, "chunk_id": "pmkisan_faq_p01_c01", "doc_title": "PM-KISAN FAQ",
@@ -128,3 +131,48 @@ def test_chunks_schemes_and_health():
         assert [s["name"] for s in schemes] == ["PM-KISAN"]        # "Multiple" is not offered
         health = client.get("/health").json()
         assert health["status"] == "ok" and health["chunks"] == 2
+
+
+def test_a_logging_failure_does_not_cost_the_user_the_answer():
+    db = LogDB(":memory:")
+    db.log_request = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full"))
+    app = create_app(answerer=FakeAnswerer(), db=db, chunks=CHUNKS, limiter=RateLimiter(100, 100, 100))
+    with TestClient(app) as client:
+        response = client.post("/ask", json={"question": "PM-KISAN amount?"})
+        assert response.status_code == 200 and response.json()["refused"] is False
+
+
+HISTORY = [{"role": "user", "content": "PM-KISAN amount?"},
+           {"role": "assistant", "content": "Rs.6,000 a year [1].", "language": "en"}]
+
+
+def test_history_is_passed_on_and_follow_ups_are_never_cached():
+    answerer = FakeAnswerer()
+    with make_client(answerer) as client:
+        for _ in range(2):
+            body = client.post("/ask", json={"question": "Who is eligible?", "history": HISTORY,
+                                             "conversation_id": "chat-1"}).json()
+        assert answerer.calls == 2                       # asked twice, answered twice (no cache)
+        assert answerer.histories[0][0] == {"role": "user", "content": "PM-KISAN amount?", "language": None}
+        assert body["standalone_question"] == "Who is eligible for PM-KISAN?"
+        assert body["topic_scheme"] == "PM-KISAN" and body["cache_hit"] is False
+
+
+def test_an_old_log_file_gets_the_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE requests (request_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, "
+                "question_masked TEXT NOT NULL, answer_language TEXT, query_type TEXT, scheme_filter TEXT, "
+                "retrieved TEXT, top_score REAL, refused INTEGER, refusal_reason TEXT, answer TEXT, citations TEXT, "
+                "latency_ms TEXT, total_ms INTEGER, tokens_input INTEGER, tokens_output INTEGER, provider TEXT, "
+                "model TEXT, cache_hit INTEGER DEFAULT 0, error TEXT)")
+    old.execute("INSERT INTO requests (request_id, created_at, question_masked) VALUES ('old1', 'x', 'q')")
+    old.commit()
+    old.close()
+    db = LogDB(path)
+    db.log_request({"request_id": "new1", "question_masked": "q2", "conversation_id": "chat-9",
+                    "standalone_question": "Who is eligible for PM-KISAN?", "history_turns": 2})
+    rows = db.conn.execute("SELECT request_id, conversation_id FROM requests ORDER BY request_id").fetchall()
+    assert [tuple(r) for r in rows] == [("new1", "chat-9"), ("old1", None)]   # old data kept
+

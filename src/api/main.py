@@ -120,6 +120,14 @@ def client_id(request: Request) -> str:
     return hashlib.sha256(ip.encode()).hexdigest()[:16]
 
 
+def safe_log(db: LogDB, result: dict, cache_hit: bool = False) -> None:
+    """Write to the log, but never let a logging problem cost the user their answer (NFR-5)."""
+    try:
+        db.log_request(result, cache_hit=cache_hit)
+    except Exception:
+        traceback.print_exc()
+
+
 def error(status: int, code: str, message: str | None = None) -> JSONResponse:
     body = ErrorResponse(error=code, message=message or MESSAGES.get(code, code))
     return JSONResponse(status_code=status, content=body.model_dump())
@@ -187,34 +195,42 @@ def create_app(answerer=None, db: LogDB | None = None, chunks: list[dict] | None
 
         db: LogDB = state["db"]
         masked = mask_personal_info(question)
+        history = [h.model_dump() for h in body.history]
         key = cache_key(masked, body.answer_language, body.scheme)
         start = time.time()
 
-        cached = db.get_cached(key)
+        # a follow-up ("evaru arhulu?") means different things in different chats: never cached
+        cached = None if history else db.get_cached(key)
         if cached:                                        # LOG-4: same question asked before
             result = {**cached, "request_id": uuid.uuid4().hex, "question_masked": masked,
+                      "conversation_id": body.conversation_id,
                       "latency_ms": {"total": int((time.time() - start) * 1000)}}
-            db.log_request(result, cache_hit=True)
+            safe_log(db, result, cache_hit=True)
             return AskResponse(**result, cache_hit=True)
 
         with answer_lock:                                 # one question at a time
             try:
                 # the MASKED question goes on: Aadhaar/phone numbers never reach the LLM or the log
-                result = state["answerer"].answer(masked, body.answer_language, body.scheme)
+                result = state["answerer"].answer(masked, body.answer_language, body.scheme, history=history)
             except InvalidQuestion as exc:
                 return error(400, "invalid_question", str(exc))
             except Exception as exc:                      # log it, then a friendly 500
                 traceback.print_exc()
-                db.log_request({"request_id": uuid.uuid4().hex, "question_masked": masked,
+                safe_log(db, {"request_id": uuid.uuid4().hex, "question_masked": masked,
+                              "conversation_id": body.conversation_id,
                                 "refused": True, "refusal_reason": "error",
                                 "error": f"{type(exc).__name__}: {exc}"})
                 return error(500, "internal_error")
 
         result["question_masked"] = masked
-        db.log_request(result)
+        result["conversation_id"] = body.conversation_id
+        result["topic_scheme"] = (result.get("topic_scheme") or result.get("scheme_filter")
+                                  or (result.get("about_schemes") or [None])[0])
+        safe_log(db, result)
         if result.get("refusal_reason") == "llm_unavailable":
             return error(503, "llm_unavailable")
-        db.save_cached(key, result)
+        if not history:
+            db.save_cached(key, result)
         return AskResponse(**result)
 
     # ---------- GET /chunks/{chunk_id} ----------

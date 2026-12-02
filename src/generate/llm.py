@@ -58,6 +58,10 @@ RETRIES_PER_PROVIDER = 1      # API-3: retry a failed call once before falling b
 RATE_LIMIT_WAITS = 3          # on HTTP 429, wait and retry the same provider this many times
 RATE_LIMIT_SLEEP = 20         # seconds to wait when the provider does not say how long
 THINKING = re.compile(r"<think>.*?</think>", re.DOTALL)   # some models print their reasoning
+# A smaller, faster model for small helper jobs (rewriting a follow-up question). On Groq every
+# model has its own free daily allowance, so this does not use up the answer model's tokens.
+QUICK_PROVIDER = os.getenv("QUICK_PROVIDER", "groq")
+QUICK_MODEL = os.getenv("QUICK_MODEL", "openai/gpt-oss-20b")
 
 
 class LLMUnavailable(Exception):
@@ -99,14 +103,18 @@ class LLMClient:
         if not self.clients:
             raise LLMUnavailable("No LLM API key found. Copy .env.example to .env and add a key.")
 
-    def _call(self, name: str, messages: list[dict], max_tokens: int, temperature: float) -> LLMResult:
+    def _call(self, name: str, messages: list[dict], max_tokens: int, temperature: float,
+              model: str | None = None) -> LLMResult:
         cfg = PROVIDERS[name]
+        model = model or cfg["model"]
+        extra = {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") and model != cfg["model"] else None
         start = time.time()
         response = self.clients[name].chat.completions.create(
-            model=cfg["model"],
+            model=model,
             messages=messages,
             max_tokens=max(max_tokens, cfg.get("min_tokens", 0)),
             temperature=temperature,
+            extra_body=extra,
         )
         text = THINKING.sub("", response.choices[0].message.content or "").strip()
         if not text:
@@ -115,7 +123,7 @@ class LLMClient:
         return LLMResult(
             text=text,
             provider=name,
-            model=cfg["model"],
+            model=model,
             input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
             output_tokens=getattr(usage, "completion_tokens", 0) or 0,
             latency_ms=int((time.time() - start) * 1000),
@@ -143,6 +151,16 @@ class LLMClient:
                     errors.append(f"{name} attempt {failures}: {type(error).__name__}: {error}")
         raise LLMUnavailable("All LLM providers failed:\n  " + "\n  ".join(errors))
 
+    def quick(self, messages: list[dict], max_tokens: int = 500) -> LLMResult:
+        """One fast attempt with the small helper model (no waiting, no fallback): the caller has
+        a simple backup of its own if this fails, so the user is never kept waiting for it."""
+        if QUICK_PROVIDER not in self.clients:
+            raise LLMUnavailable(f"{QUICK_PROVIDER} is not configured")
+        try:
+            return self._call(QUICK_PROVIDER, messages, max_tokens, 0.0, model=QUICK_MODEL)
+        except Exception as error:
+            raise LLMUnavailable(f"quick model failed: {type(error).__name__}: {error}") from error
+
 
 def main() -> None:
     question = [{"role": "user", "content": "Reply in one short Telugu sentence: what is PM-KISAN?"}]
@@ -157,4 +175,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()

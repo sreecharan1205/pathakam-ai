@@ -14,7 +14,7 @@ from src.ingest.extract import page_quality
 from src.retrieve.hybrid import reciprocal_rank_fusion
 from src.retrieve.text_utils import telugu_stem, tokenize
 from src.retrieve.schemes import auto_scheme_filter, detect_schemes, detect_topic_schemes, expansion_variant
-from src.retrieve.transliterate import detect_query_type, to_telugu_script
+from src.retrieve.transliterate import answer_language, detect_query_type, to_telugu_script
 
 
 # ---------- extract.py: page quality ----------
@@ -144,4 +144,12 @@ def test_small_last_piece_of_a_page_is_merged():
     text = "\n".join(["word " * 20] * 20)              # 400 words on one page
     chunks, _ = chunk_page(text, 350, "")
     assert len(chunks) == 1                            # 50 leftover words are merged, not a new chunk
+
+
+def test_answer_comes_back_in_the_form_the_user_wrote():
+    assert answer_language("english", "How much is the pension?") == "en"
+    assert answer_language("telugu", "పింఛను ఎంత?") == "te"
+    assert answer_language("romanized_telugu", "PM-KISAN lo enta dabbu vastundi?") == "te_latn"
+    assert answer_language("code_mixed", "Aasara pension ki age limit entha?") == "te_latn"
+    assert answer_language("code_mixed", "వితంతువులకు pension ఎంత?") == "te"
 

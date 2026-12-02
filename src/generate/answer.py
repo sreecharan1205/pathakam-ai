@@ -35,6 +35,7 @@ import uuid
 from src.generate.citations import check_answer
 from src.generate.llm import LLMClient, LLMUnavailable
 from src.generate.prompts import DISCLAIMER, NO_ANSWER, build_messages, refusal_text
+from src.generate.conversation import carry_language, rewrite_question, tidy_history
 from src.retrieve.schemes import auto_scheme_filter, detect_topic_schemes, expansion_variant
 from src.retrieve.text_utils import tokenize
 from src.retrieve.transliterate import answer_language, query_variants
@@ -145,18 +146,29 @@ class Answerer:
         self.reranker = reranker
         self.llm = llm or LLMClient()
 
-    def answer(self, question: str, language: str = "auto", scheme: str | None = None) -> dict:
+    def answer(self, question: str, language: str = "auto", scheme: str | None = None,
+               history: list[dict] | None = None) -> dict:
+        """Answer one question. history = the earlier turns of the conversation, oldest first:
+        [{"role": "user" | "assistant", "content": ..., "language": ...}] (see conversation.py)."""
         timings = {}
         start = time.time()
         question = mask_personal_info(validate_question(question))
+        history = tidy_history(history)
+        # a follow-up ("evaru arhulu?") becomes a standalone question for search and the scheme
+        standalone, rewrite_method, rewrite_tokens = rewrite_question(self.llm, history, question)
         query_type, variants = query_variants(question)
-        extra = expansion_variant(question)          # "Aasara pension ఆసరా old age వృద్ధాప్య ..."
+        if standalone != question:
+            variants = [standalone] + variants + query_variants(standalone)[1][1:]
+        extra = expansion_variant(standalone if standalone != question else question)
         if extra:
-            variants.append(extra)
-        search_scheme = scheme or auto_scheme_filter(question)
-        about_schemes = [scheme] if scheme else detect_topic_schemes(question)
+            variants.append(extra)                   # "Aasara pension ఆసరా old age వృద్ధాప్య ..."
+        search_scheme = scheme or auto_scheme_filter(standalone)
+        about_schemes = [scheme] if scheme else detect_topic_schemes(standalone)
         threshold = SCHEME_QUESTION_THRESHOLD if about_schemes else REFUSAL_THRESHOLD
-        lang = answer_language(query_type) if language == "auto" else language
+        if language == "auto":
+            lang = carry_language(question, answer_language(query_type, question), history)
+        else:
+            lang = language
         timings["understand"] = time.time() - start
 
         t = time.time()
@@ -164,7 +176,10 @@ class Answerer:
         timings["retrieve"] = time.time() - t
 
         t = time.time()
-        rerank_queries = [question] + [v for v in variants if v != extra]   # not the keyword list
+        if standalone != question:
+            rerank_queries = [standalone]            # a bare follow-up ("evaru arhulu?") scores poorly
+        else:
+            rerank_queries = [question] + [v for v in variants if v != extra]   # not the keyword list
         reranked = rerank_with_variants(self.reranker, rerank_queries, candidates)
         passages_scored = limit_per_document(drop_near_duplicates(reranked))
         timings["rerank"] = time.time() - t
@@ -175,6 +190,10 @@ class Answerer:
             "query_type": query_type,
             "answer_language": lang,
             "query_variants": variants,
+            "standalone_question": standalone,
+            "rewrite_method": rewrite_method,        # none | llm | fallback
+            "rewrite_tokens": rewrite_tokens,
+            "history_turns": len(history),
             "scheme_filter": search_scheme,
             "about_schemes": about_schemes,
             "refusal_threshold": threshold,
@@ -209,7 +228,7 @@ class Answerer:
         passages = [chunk for chunk, _ in passages_scored]
         t = time.time()
         try:
-            reply = self.llm.generate(build_messages(question, passages, lang))
+            reply = self.llm.generate(build_messages(question, passages, lang, history, standalone))
         except LLMUnavailable as error:
             timings["generate"] = time.time() - t
             result["error"] = str(error)             # e.g. "groq: ... tokens per day (TPD)"
@@ -222,7 +241,9 @@ class Answerer:
 
         # 8. verify citations (SAF-2)
         t = time.time()
-        checked = check_answer(reply.text, passages, question)
+        # what the user said earlier counts as "from the user" too ("I am 62" -> "you are 62")
+        said_by_user = " ".join([h["content"] for h in history if h["role"] == "user"] + [question])
+        checked = check_answer(reply.text, passages, said_by_user)
         timings["verify"] = time.time() - t
         result["removed_sentences"] = checked.removed
         result["repaired_citations"] = checked.repaired

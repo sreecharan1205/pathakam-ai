@@ -161,14 +161,24 @@ def query_variants(query: str) -> tuple[str, list[str]]:
     return query_type, variants
 
 
-def answer_language(query_type: str) -> str:
-    """GEN-3: answer in Telugu for Telugu, code-mixed and romanized questions, else English."""
-    return "en" if query_type == "english" else "te"
+def answer_language(query_type: str, question: str = "") -> str:
+    """GEN-3: answer in the same form the user wrote in.
+        english                                   -> "en"      English
+        telugu, or code-mixed with Telugu letters -> "te"      Telugu script
+        romanized Telugu (Telugu in English letters,
+        e.g. "PM-KISAN lo enta dabbu vastundi?")  -> "te_latn" Telugu in English letters
+    Many people type Telugu in English letters because it is easier on a phone keyboard; an
+    answer in Telugu script may be harder for them to read, so they get it back the same way."""
+    if query_type == "english":
+        return "en"
+    if query_type == "telugu" or TELUGU_LETTER.search(question):
+        return "te"
+    return "te_latn"
 
 
 if __name__ == "__main__":
     q = " ".join(sys.argv[1:]) or "PM-KISAN lo enta dabbu vastundi?"
     qtype, versions = query_variants(q)
-    print(f"type: {qtype}   answer language: {answer_language(qtype)}")
+    print(f"type: {qtype}   answer language: {answer_language(qtype, q)}")
     for v in versions:
         print(f"  search with: {v}")

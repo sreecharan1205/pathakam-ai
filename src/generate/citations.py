@@ -37,7 +37,8 @@ HAS_WORD = re.compile(r"\w")
 # Other numbers the user gives about themselves ("I am 60", "5 acres") may be repeated freely.
 MONEY = re.compile(r"(?:rs\.?|₹|inr|రూ\.?)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:/-|rupees|"
                    r"lakhs?|crores?|రూపాయ|లక్ష|కోట్)", re.IGNORECASE)
-NEGATION = re.compile(r"(?<![A-Za-z])(?:not|no|isn't|false|incorrect|wrong)(?![A-Za-z])|కాదు|లేదు|తప్పు",
+NEGATION = re.compile(r"(?<![A-Za-z])(?:not|no|isn't|false|incorrect|wrong|kaadu|kadu|ledu|thappu)(?![A-Za-z])"
+                      r"|కాదు|లేదు|తప్పు",
                       re.IGNORECASE)
 # Scanned PDFs often read a zero as the letter O: "Rs.200O/-", "2O18" -> fix only right after a digit
 OCR_LETTER_O = re.compile(r"(?<=\d)[Oo]")
@@ -60,12 +61,30 @@ AMOUNT_WITH_UNIT = re.compile(rf"(\d[\d,]*(?:\.\d+)?|{_WORDS})\s*({_UNITS})", re
 
 # A one-word reply that opens the answer ("Yes." / "No.") has no fact of its own; it is kept
 # when the sentence after it is kept (stress test: "Yes." was deleted for having no citation)
-SHORT_REPLY = re.compile(r"^\W*(yes|no|అవును|కాదు|లేదు)\W*$", re.IGNORECASE)
+SHORT_REPLY = re.compile(r"^\W*(yes|no|avunu|kaadu|kadu|ledu|అవును|కాదు|లేదు)\W*$", re.IGNORECASE)
 
 
 def passage_text(passage: dict) -> str:
     """What a citation can be checked against: title and date count too (e.g. "dated 2019")."""
     return f"{passage['title']} {passage.get('published', '')} {passage['text']}"
+
+
+# Lines with no facts that make an answer read naturally: a lead-in to a list ("Here is what you
+# get:") and one follow-up offer ("Would you like to know who is eligible?"). They may stand without
+# a citation, but only if short and free of numbers, so no fact can hide in them.
+CONNECTIVE_MAX_WORDS = 15
+
+
+LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+
+
+def is_connective(body: str, list_follows: bool) -> bool:
+    """A lead-in ending with ":" (only if a list follows it), or a follow-up question ending with
+    "?"; short and with no digits in either case."""
+    text = body.strip().strip("*").strip()
+    if re.search(r"\d", text) or len(text.split()) > CONNECTIVE_MAX_WORDS:
+        return False
+    return text.endswith("?") or (text.endswith(":") and list_follows)
 
 
 @dataclass
@@ -153,11 +172,12 @@ def check_answer(answer: str, passages: list[dict], question: str = "") -> Check
     numbers_per_passage = [passage_numbers(passage_text(p)) for p in passages]
     money_in_question = {normalise_number(a or b) for a, b in MONEY.findall(question)}
     user_facts = numbers_in(question) - money_in_question
-    for line in answer.splitlines():
-        if not line.strip():
-            continue
+    lines = [line for line in answer.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        list_follows = index + 1 < len(lines) and bool(LIST_ITEM.match(lines[index + 1]))
         kept_sentences, pending_reply = [], ""
-        for sentence in split_sentences(line):
+        sentences = split_sentences(line)
+        for position, sentence in enumerate(sentences):
             markers = [int(n) for n in CITATION.findall(sentence)]
             valid = [n for n in markers if 1 <= n <= len(passages)]
             body = CITATION.sub("", sentence).strip()
@@ -165,6 +185,10 @@ def check_answer(answer: str, passages: list[dict], question: str = "") -> Check
                 continue                                         # only punctuation or markers
             if not valid and SHORT_REPLY.match(body):
                 pending_reply = body                             # "Yes." - wait for the next one
+                continue
+            last_in_line = position == len(sentences) - 1
+            if not valid and is_connective(body, list_follows and last_in_line):
+                kept_sentences.append(sentence.strip())          # "Here is what you get:"
                 continue
             if not valid:
                 result.removed.append(f"no valid citation: {body}")
@@ -199,7 +223,8 @@ def check_answer(answer: str, passages: list[dict], question: str = "") -> Check
                     result.cited.append(n)
         if kept_sentences:
             kept_lines.append(" ".join(kept_sentences))
-    result.text = "\n".join(kept_lines)
+    # only lead-ins / follow-up questions left, no cited fact: nothing grounded to show
+    result.text = "\n".join(kept_lines) if result.cited else ""
     return result
 
 

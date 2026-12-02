@@ -29,7 +29,7 @@ from pathlib import Path
 
 DEFAULT_DB = Path(os.getenv("PATHAKAM_DB", "data/logs/pathakam.db"))
 # Change this when the corpus, prompt or pipeline changes, so old cached answers are not reused.
-CACHE_VERSION = "2026-12-02"
+CACHE_VERSION = "2026-12-02c"   # c: chat-style answers
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
@@ -52,7 +52,10 @@ CREATE TABLE IF NOT EXISTS requests (
     provider        TEXT,
     model           TEXT,
     cache_hit       INTEGER DEFAULT 0,
-    error           TEXT
+    error           TEXT,
+    conversation_id TEXT,          -- groups the questions of one chat
+    standalone_question TEXT,      -- how a follow-up was understood
+    history_turns   INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS feedback (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,9 +71,12 @@ CREATE TABLE IF NOT EXISTS cache (
 );
 """
 
+# columns added after the first version (2 Dec 2026: conversations)
+NEW_COLUMNS = {"conversation_id": "TEXT", "standalone_question": "TEXT", "history_turns": "INTEGER DEFAULT 0"}
+
 # Fields of an answer that are cached and re-sent for a repeated question
 CACHED_FIELDS = ("query_type", "answer_language", "refused", "refusal_reason", "answer",
-                 "citations", "disclaimer", "retrieved", "top_score", "scheme_filter")
+                 "citations", "disclaimer", "retrieved", "top_score", "scheme_filter", "topic_scheme")
 # Refusals for these reasons are temporary, so they are never cached
 NOT_CACHED_REASONS = {"llm_unavailable", "error"}
 
@@ -98,25 +104,50 @@ class LogDB:
         self.lock = threading.Lock()            # one write at a time
         with self.lock:
             self.conn.executescript(SCHEMA)
+            self._add_missing_columns()
             self.conn.commit()
+
+    def _add_missing_columns(self) -> None:
+        """A log file made by an older version lacks the newer columns: add them (data is kept)."""
+        existing = {row[1] for row in self.conn.execute("PRAGMA table_info(requests)")}
+        for column, kind in NEW_COLUMNS.items():
+            if column not in existing:
+                self.conn.execute(f"ALTER TABLE requests ADD COLUMN {column} {kind}")
 
     # ---------- requests (LOG-1) ----------
     def log_request(self, result: dict, cache_hit: bool = False) -> None:
         """Save one answer (or refusal) as returned by Answerer.answer()."""
         latency = result.get("latency_ms", {})
         tokens = result.get("tokens") or {}
-        row = (
-            result["request_id"], now(), result.get("question_masked", ""),
-            result.get("answer_language"), result.get("query_type"), result.get("scheme_filter"),
-            json.dumps(result.get("retrieved", []), ensure_ascii=False), result.get("top_score"),
-            int(bool(result.get("refused"))), result.get("refusal_reason"), result.get("answer", ""),
-            json.dumps([c["chunk_id"] for c in result.get("citations", [])]),
-            json.dumps(latency), latency.get("total"),
-            tokens.get("input", 0), tokens.get("output", 0),
-            result.get("provider"), result.get("model"), int(cache_hit), result.get("error"),
-        )
+        row = {
+            "request_id": result["request_id"],
+            "created_at": now(),
+            "question_masked": result.get("question_masked", ""),
+            "answer_language": result.get("answer_language"),
+            "query_type": result.get("query_type"),
+            "scheme_filter": result.get("scheme_filter"),
+            "retrieved": json.dumps(result.get("retrieved", []), ensure_ascii=False),
+            "top_score": result.get("top_score"),
+            "refused": int(bool(result.get("refused"))),
+            "refusal_reason": result.get("refusal_reason"),
+            "answer": result.get("answer", ""),
+            "citations": json.dumps([c["chunk_id"] for c in result.get("citations", [])]),
+            "latency_ms": json.dumps(latency),
+            "total_ms": latency.get("total"),
+            "tokens_input": tokens.get("input", 0) + (result.get("rewrite_tokens") or {}).get("input", 0),
+            "tokens_output": tokens.get("output", 0) + (result.get("rewrite_tokens") or {}).get("output", 0),
+            "provider": result.get("provider"),
+            "model": result.get("model"),
+            "cache_hit": int(cache_hit),
+            "error": result.get("error"),
+            "conversation_id": result.get("conversation_id"),
+            "standalone_question": result.get("standalone_question"),
+            "history_turns": result.get("history_turns", 0),
+        }
+        columns = ", ".join(row)
+        marks = ", ".join("?" * len(row))
         with self.lock:
-            self.conn.execute(f"INSERT INTO requests VALUES ({', '.join('?' * len(row))})", row)
+            self.conn.execute(f"INSERT INTO requests ({columns}) VALUES ({marks})", tuple(row.values()))
             self.conn.commit()
 
     def request_exists(self, request_id: str) -> bool:

@@ -11,14 +11,25 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class HistoryItem(BaseModel):
+    """One earlier message in the conversation (sent by the website with every question)."""
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=4000)
+    language: str | None = Field(None, description="for assistant messages: te, te_latn or en")
+
+
 class AskRequest(BaseModel):
-    """POST /ask - a question from the user."""
+    """POST /ask - a question from the user, with the conversation so far (optional)."""
     question: str = Field(..., max_length=2000, examples=["PM-KISAN lo enta dabbu vastundi?"],
                           description="Telugu, English, romanized Telugu or mixed (max 500 characters "
                                       "are answered; longer gets a friendly error)")
-    answer_language: Literal["auto", "te", "en"] = Field(
-        "auto", description="auto = Telugu for Telugu/romanized questions, English for English ones")
+    answer_language: Literal["auto", "te", "te_latn", "en"] = Field(
+        "auto", description="auto = the same form as the question: Telugu script, Telugu in English "
+                            "letters (te_latn) or English")
     scheme: str | None = Field(None, description="optional scheme filter, as listed by GET /schemes")
+    history: list[HistoryItem] = Field(default_factory=list, max_length=12,
+                                       description="earlier turns, oldest first; the last 3 exchanges are used")
+    conversation_id: str | None = Field(None, max_length=64, description="groups the questions of one chat in the log")
 
 
 class Citation(BaseModel):
@@ -42,6 +53,9 @@ class AskResponse(BaseModel):
     disclaimer: str
     latency_ms: dict[str, int] = Field(..., description="time per stage and total, in milliseconds")
     cache_hit: bool = Field(False, description="true when the same question was answered before")
+    standalone_question: str | None = Field(None, description="how a follow-up was understood, e.g. "
+                                                              "'evaru arhulu?' -> 'Who is eligible for PM-KISAN?'")
+    topic_scheme: str | None = Field(None, description="the scheme the answer is about, if one was recognised")
 
 
 class ChunkResponse(BaseModel):

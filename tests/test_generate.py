@@ -122,6 +122,22 @@ def test_user_facts_from_the_question_may_be_repeated_but_money_may_not():
     assert check_answer("It will become Rs.20,000 [1].", passage, injected).cited == []
 
 
+def test_friendly_lead_in_and_follow_up_need_no_citation():
+    # chat-style answers (2 Dec 2026): "Here is how it is paid:" + list, and one follow-up question
+    answer = ("You get **Rs.2016** a month [1].\nHere is how it is paid:\n- Every month [1].\n"
+              "Would you like to know who is eligible?")
+    checked = check_answer(answer, PASSAGES)
+    assert checked.removed == [] and "Here is how it is paid:" in checked.text
+
+
+def test_claims_cannot_hide_in_lead_ins_or_questions():
+    checked = check_answer("The pension is Rs.2016 [1]. Everyone in Telangana is eligible:", PASSAGES)
+    assert "Everyone" not in checked.text                      # ":" but no list after it
+    checked = check_answer("The pension is Rs.2016 [1].\nWill it become Rs.5,000 next year?", PASSAGES)
+    assert "5,000" not in checked.text                         # a question with a number
+    assert check_answer("Here is what you get:\n- Ask the office.", PASSAGES).text == ""   # no cited fact
+
+
 def test_numbers_match_with_commas():
     checked = check_answer("Farmers get Rs.6000 per year [2].", PASSAGES)
     assert checked.cited == [2]
