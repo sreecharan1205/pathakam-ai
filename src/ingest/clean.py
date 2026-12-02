@@ -45,6 +45,14 @@ PAGE_NUMBER_LINE = re.compile(
 # because inside a page it is usually a table serial number (S.No. 1, 2, 3 ...).
 BARE_NUMBER_LINE = re.compile(r"^\s*\d{1,3}\s*$")
 
+# Printed web pages start with the site's menu ("About", "Contact Us", "Tenders"...), one item per line.
+# In the Aarogyasri page this pushed the real text past the reranker's 256-token window, so the
+# "Rs. 10 lakhs" sentence was never read (stress test, 1 Dec 2026).
+URL_LINE = re.compile(r"^\s*\(?\s*https?://\S+\s*\)?\s*$")     # a line that is only a link
+WEB_PAGE_MIN_URL_LINES = 3   # a page with this many link-only lines is treated as a printed web page
+MENU_RUN = 8                 # this many short lines in a row on such a page = a navigation menu
+MENU_ITEM = re.compile(r"^.{1,40}(?<![.!?।])$")                     # short, not ending a sentence
+
 EDGE_LINES = 3            # how many lines at the top and bottom of a page count as header/footer
 REPEAT_SHARE = 0.5        # a header/footer must appear on at least this share of pages
 MIN_PAGES_FOR_REPEATS = 3
@@ -83,9 +91,27 @@ def tidy_whitespace(text: str) -> str:
     return text.strip()
 
 
+def remove_web_menus(lines: list[str]) -> list[str]:
+    """On a printed web page, drop link-only lines and runs of MENU_RUN+ short menu-like lines.
+    Pages of PDFs (GOs, guidelines) are left alone: their tables also have many short lines."""
+    if sum(bool(URL_LINE.match(line)) for line in lines) < WEB_PAGE_MIN_URL_LINES:
+        return lines
+    lines = [line for line in lines if not URL_LINE.match(line)]
+    kept, run = [], []
+    for line in lines + [""]:                       # "" at the end flushes the last run
+        if line.strip() and MENU_ITEM.match(line.strip()) and len(line.split()) <= 4:
+            run.append(line)
+            continue
+        if len(run) < MENU_RUN:
+            kept.extend(run)                        # a few short lines: keep (titles, labels)
+        run = []
+        kept.append(line)
+    return kept[:-1]
+
+
 def clean_document(pages: list[dict]) -> tuple[list[dict], int]:
     """Clean all pages of one document. Returns (cleaned pages, number of lines removed)."""
-    pages_lines = [normalise_text(p["text"]).splitlines() for p in pages]
+    pages_lines = [remove_web_menus(normalise_text(p["text"]).splitlines()) for p in pages]
     repeated = find_repeated_lines(pages_lines)
 
     cleaned, removed = [], 0
@@ -122,4 +148,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()

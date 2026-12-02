@@ -40,7 +40,10 @@ OUT_FILE = Path("data/chunks/chunks.jsonl")
 
 DEFAULT_WORDS = 350      # target chunk size, inside the 200-500 range of ING-7
 OVERLAP_WORDS = 40       # words repeated from the end of the previous chunk
-MIN_CHUNK_WORDS = 25     # a leftover piece smaller than this is merged into the previous chunk
+MIN_CHUNK_WORDS = 100    # a page's last piece adding fewer NEW words than this is merged into the
+                         # previous chunk (max ~450 words, still inside ING-7's 200-500). With 25,
+                         # tails like "40 overlap words + 31 new" became separate chunks that
+                         # out-ranked the full chunk and pushed it out as a "duplicate" (stress test)
 
 # A line looks like a section heading if it is short and either numbered with digits and
 # starts with a capital ("3. Eligibility", "3.2 Exclusions"), written in CAPITALS, or ends
@@ -177,4 +180,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()

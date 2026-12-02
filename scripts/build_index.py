@@ -5,6 +5,7 @@ HOW TO RUN (from the project folder, with (.venv) active):
     python scripts/build_index.py              # normal run: only new or changed PDFs are re-read
     python scripts/build_index.py --rebuild    # re-read every PDF from scratch (slow: full OCR)
     python scripts/build_index.py --words 250  # choose the chunk size (experiment E4)
+    python scripts/build_index.py --skip-index # stop after chunking (quick check of the chunks)
 
 STAGES:
     1. extract  - read text from each PDF page, label pages ok/empty/garbled  (src/ingest/extract.py)
@@ -13,7 +14,8 @@ STAGES:
     2. ocr      - re-read empty/garbled pages with Tesseract (tel+eng)         (src/ingest/ocr.py)
     3. chunk    - clean pages and cut them into passages -> data/chunks/chunks.jsonl
                                                                                 (src/ingest/chunk.py)
-    4. index    - (added in the next phase) build the BM25 and vector indexes
+    4. index    - embed every chunk with bge-m3 into the Qdrant vector index (src/retrieve/dense.py)
+                  (about 7-8 minutes on a laptop CPU; BM25 is rebuilt in memory at start-up)
 
 Requirement covered: ING-8 (one command rebuilds chunks and indexes from the raw documents).
 """
@@ -26,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.ingest import chunk, ocr  # noqa: E402
+from src.retrieve import dense  # noqa: E402
 from src.ingest.extract import OUT_DIR, RAW_DIR, extract_pdf, save_pages  # noqa: E402
 
 
@@ -55,14 +58,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Rebuild chunks (and later the indexes) from data/raw.")
     parser.add_argument("--rebuild", action="store_true", help="re-extract every PDF (redoes all OCR)")
     parser.add_argument("--words", type=int, default=chunk.DEFAULT_WORDS, help="target words per chunk")
+    parser.add_argument("--model", default=dense.DEFAULT_MODEL, choices=sorted(dense.MODELS),
+                        help="embedding model for the dense index")
+    parser.add_argument("--skip-index", action="store_true", help="stop after chunking")
     args = parser.parse_args()
 
     run_stage("1. extract", lambda: stage_extract(args.rebuild))
     run_stage("2. ocr", ocr.main)
     sys.argv = [sys.argv[0], "--words", str(args.words)]   # pass the chunk size on to chunk.py
     run_stage("3. chunk", chunk.main)
-    print("\nAll stages done. (Index building will be added in the next phase.)")
+    if args.skip_index:
+        print("\nSkipped the index. Search still uses the OLD index until you rebuild it.")
+        return
+    run_stage("4. dense index", lambda: dense.build_index(args.model))
+    print("\nAll stages done. (BM25 needs no index file: it is built in memory at start-up.)")
 
 
 if __name__ == "__main__":
-    main()
+    main()

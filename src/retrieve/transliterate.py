@@ -18,8 +18,8 @@ TRANSLITERATION (QRY-2) - romanized Telugu has no fixed spelling ("enta"/"entha"
     1. A small dictionary of common question words and scheme words (most reliable)
     2. Otherwise a rule-based converter (indic-transliteration, "optitrans_dravidian" scheme)
        plus a fix that turns n/m before a consonant into the anusvara (ం), as Telugu spells it
-    English words that also appear in the documents (pension, apply, eKYC, scheme names in
-    Latin letters...) are kept as they are.
+    English words are kept as they are: a short list of document words (pension, eKYC, lakh...)
+    plus ~14,000 common English words from english_words.txt ("age", "treatment", "hospital").
     The search then uses BOTH the original and the Telugu-script version of the question.
 
 NOTE: the requirements document suggests AI4Bharat IndicXlit; it needs fairseq, which is hard
@@ -30,6 +30,7 @@ Requirements covered: QRY-1 (detect query type), QRY-2 (transliterate romanized 
 """
 import re
 import sys
+from pathlib import Path
 
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript import transliterate as convert
@@ -61,6 +62,22 @@ DICTIONARY = {
     "aadhar": "ఆధార్", "nenu": "నేను", "naaku": "నాకు", "naku": "నాకు", "maaku": "మాకు",
     "vastunda": "వస్తుందా", "ekkuva": "ఎక్కువ", "takkuva": "తక్కువ", "vadithe": "వాడితే",
     "emavutundi": "ఏమవుతుంది", "ippudu": "ఇప్పుడు", "inka": "ఇంకా", "kuda": "కూడా",
+    # added after the 1 Dec 2026 stress test (words that the rules spelled wrongly)
+    "dabbulu": "డబ్బులు", "enni": "ఎన్ని", "unte": "ఉంటే", "untadi": "ఉంటుంది", "untundi": "ఉంటుంది",
+    "vasthe": "వస్తే", "vaste": "వస్తే", "chesthe": "చేస్తే", "cheste": "చేస్తే", "aithe": "అయితే",
+    "ayithe": "అయితే", "kosam": "కోసం", "evariki": "ఎవరికి", "ivvaru": "ఇవ్వరు", "meeru": "మీరు",
+    "ledha": "లేదా", "leda": "లేదా", "avuna": "అవునా", "ammaki": "అమ్మాయికి", "rendu": "రెండు",
+    "ekaralu": "ఎకరాలు", "ekaraku": "ఎకరాకు", "bhumi": "భూమి", "bhoomi": "భూమి",
+    "varaku": "వరకు", "sahayam": "సహాయం", "aarthika": "ఆర్థిక", "arthika": "ఆర్థిక",
+    "mahila": "మహిళ", "mahilalu": "మహిళలు", "mahilalaku": "మహిళలకు", "uchitha": "ఉచిత",
+    "uchitam": "ఉచితం", "uchitham": "ఉచితం", "vaidyam": "వైద్యం", "chikitsa": "చికిత్స",
+    "vidhava": "వితంతు", "vitantu": "వితంతు", "vithanthuvulu": "వితంతువులు", "vitantuvulu": "వితంతువులు",
+    "vayassu": "వయసు", "vastayi": "వస్తాయి", "vasthayi": "వస్తాయి", "sambandhinchi": "సంబంధించి", "gurinchi": "గురించి",
+    "cheppandi": "చెప్పండి", "telusa": "తెలుసా", "ravali": "రావాలి", "radu": "రాదు", "raadu": "రాదు",
+    "vachindi": "వచ్చింది", "raledu": "రాలేదు", "intlo": "ఇంట్లో", "inti": "ఇంటి", "kutumbam": "కుటుంబం",
+    "kutumbaniki": "కుటుంబానికి", "samvatsaraniki": "సంవత్సరానికి", "nelalu": "నెలలు",
+    "vidatalu": "విడతలు", "vidatha": "విడత", "pathakaniki": "పథకానికి", "lakshala": "లక్షల",
+"karent": "కరెంట్", "bassu": "బస్సు", "prayanam": "ప్రయాణం",
     # short Telugu endings written as separate words
     "lo": "లో", "ki": "కి", "ku": "కు", "ni": "ని", "nu": "ను", "tho": "తో", "ga": "గా",
 }
@@ -81,6 +98,15 @@ KEEP_ENGLISH = {
     "card", "documents", "document", "amount", "eligibility", "income", "limit", "last", "date",
     "bank", "account", "mobile", "number", "go", "pmjay", "jay", "ayushman", "bharat", "gas",
     "cylinder", "bus", "free", "current", "units", "website", "portal", "form", "certificate",
+    "lakh", "lakhs", "crore", "crores", "rs", "acre", "acres", "rtc", "bpl", "sc", "st", "bc",
+}
+
+# About 14,000 common English words (src/retrieve/english_words.txt). Without this list, English
+# words inside romanized questions were turned into nonsense: "treatment" -> "త్రెఅత్మెంత్".
+ENGLISH_WORDS_FILE = Path(__file__).with_name("english_words.txt")
+ENGLISH_WORDS = {
+    line.strip() for line in ENGLISH_WORDS_FILE.read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.startswith("#")
 }
 
 ANUSVARA_FIX = re.compile("[నమఙఞణ]్(?=[క-హ])")   # n/m + halant before a consonant -> ం
@@ -112,6 +138,8 @@ def word_to_telugu(word: str) -> str:
         stem = lower[: -len(suffix)]
         if lower.endswith(suffix) and stem in DICTIONARY:
             return DICTIONARY[stem] + DICTIONARY[suffix]
+    if lower in ENGLISH_WORDS:                    # "age", "treatment", "hospital" stay English
+        return word
     telugu = convert(lower, sanscript.OPTITRANS_DRAVIDIAN, sanscript.TELUGU)
     telugu = ANUSVARA_FIX.sub("ం", telugu)
     return FINAL_M.sub("ం", telugu)

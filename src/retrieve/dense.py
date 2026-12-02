@@ -17,7 +17,9 @@ HOW IT WORKS:
 
     The first run downloads the model from Hugging Face (bge-m3 is ~2.3 GB, e5-base ~1.1 GB)
     into your user cache folder; later runs reuse it. On a laptop CPU, building the index
-    for ~420 chunks takes a few minutes.
+    for ~400 chunks takes about 30-40 minutes with the slow-and-steady settings below. Progress is
+    saved to data/index/embeddings_<model>.jsonl, so if the build stops (or the laptop
+    crashes), just run the same command again and it continues where it stopped.
 
 STORAGE: Qdrant in "local mode" - a folder on disk (data/index/qdrant), no server needed.
     Each model gets its own collection ("chunks_bge-m3", "chunks_e5-base"), so both can be
@@ -27,6 +29,9 @@ Requirement covered: RET-2 (dense retrieval with a multilingual model; compare t
 QRY-5 (optional scheme filter).
 """
 import argparse
+import hashlib
+import json
+import os
 import time
 from pathlib import Path
 
@@ -46,7 +51,17 @@ MODELS = {
 }
 DEFAULT_MODEL = "bge-m3"
 MAX_TOKENS = 1024        # longest input read (bge-m3); e5 models are capped at their own 512
-BATCH_SIZE = 8           # chunks embedded at once; lower it if your laptop runs out of memory
+# Gentle settings. On 1 Dec 2026 the laptop CRASHED twice while embedding: first with 8 chunks at
+# a time on every core, then even with 2 at a time on half the cores (after ~1 minute). The same
+# laptop ran 70 questions with these models for 35 minutes without trouble, so the cause is long
+# periods of full CPU load (heat / power), not memory. So the build now runs slow and steady:
+BATCH_SIZE = 1           # chunks embedded at once
+CPU_THREADS = 2          # CPU cores used for embedding (PyTorch and the tokenizer)
+SAVE_EVERY = 5           # write progress to the cache file after this many chunks
+COOL_DOWN_SECONDS = 3    # rest after every SAVE_EVERY chunks so the CPU can cool down
+# Cache of finished vectors (one JSON line per chunk). If the build stops for any reason, the next
+# run only embeds what is missing; after re-chunking, unchanged chunks are not embedded again.
+CACHE_DIR = Path("data/index")
 
 
 def collection_name(model_key: str) -> str:
@@ -67,21 +82,76 @@ def chunk_to_text(chunk: dict) -> str:
     return f"{chunk['title']}\n{chunk['section']}\n{chunk['text']}"
 
 
-def build_index(model_key: str, model=None) -> None:
-    """Embed every chunk and (re)create this model's Qdrant collection."""
-    chunks = load_chunks()
-    model = model or load_model(model_key)
-    prefix = MODELS[model_key]["doc_prefix"]
+def cache_file(model_key: str) -> Path:
+    return CACHE_DIR / f"embeddings_{model_key}.jsonl"
 
+
+def text_key(text: str) -> str:
+    """A short fingerprint of the exact text, so a changed chunk is embedded again."""
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def load_cache(model_key: str) -> dict[str, list[float]]:
+    """Vectors embedded earlier, by text fingerprint. A half-written last line is ignored."""
+    cache = {}
+    path = cache_file(model_key)
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+                cache[row["key"]] = row["vector"]
+            except (json.JSONDecodeError, KeyError):
+                pass                                    # the line being written when it stopped
+    return cache
+
+
+def embed_with_cache(model_key: str, texts: list[str], model=None) -> list[list[float]]:
+    """Embed texts in small steps, saving progress; texts already in the cache are skipped."""
+    cache = load_cache(model_key)
+    keys = [text_key(t) for t in texts]
+    todo = [i for i, k in enumerate(keys) if k not in cache]
+    print(f"{len(texts) - len(todo)} chunks already embedded (cache), {len(todo)} to embed "
+          f"({BATCH_SIZE} at a time, {CPU_THREADS} CPU threads)")
+    if todo:
+        # limit CPU use BEFORE PyTorch is loaded (these settings are read once, at import)
+        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS"):
+            os.environ[variable] = str(CPU_THREADS)
+        os.environ["TOKENIZERS_PARALLELISM"] = "false"  # the tokenizer otherwise uses every core
+        try:
+            import torch                                # comes with sentence-transformers
+            torch.set_num_threads(CPU_THREADS)
+        except ImportError:
+            pass
+        model = model or load_model(model_key)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = cache_file(model_key)
+        if path.exists() and not path.read_bytes().endswith(b"\n"):
+            with path.open("a", encoding="utf-8") as f:
+                f.write("\n")                          # end a line cut off by a crash
+        start = time.time()
+        for step in range(0, len(todo), SAVE_EVERY):
+            group = todo[step:step + SAVE_EVERY]
+            vectors = model.encode([texts[i] for i in group], batch_size=BATCH_SIZE,
+                                   normalize_embeddings=True, show_progress_bar=False)
+            with cache_file(model_key).open("a", encoding="utf-8") as f:
+                for i, vector in zip(group, vectors):
+                    cache[keys[i]] = [round(float(x), 6) for x in vector]
+                    f.write(json.dumps({"key": keys[i], "vector": cache[keys[i]]}) + "\n")
+            done = step + len(group)
+            elapsed = time.time() - start
+            print(f"  {done}/{len(todo)} embedded, about {elapsed / done * (len(todo) - done) / 60:.1f} min left",
+                  flush=True)
+            if done < len(todo):
+                time.sleep(COOL_DOWN_SECONDS)
+    return [cache[k] for k in keys]
+
+
+def build_index(model_key: str, model=None) -> None:
+    """Embed every chunk (resuming from the cache) and (re)create this model's Qdrant collection."""
+    chunks = load_chunks()
+    prefix = MODELS[model_key]["doc_prefix"]
     print(f"Embedding {len(chunks)} chunks with {MODELS[model_key]['name']} ...")
-    start = time.time()
-    vectors = model.encode(
-        [prefix + chunk_to_text(c) for c in chunks],
-        batch_size=BATCH_SIZE,
-        show_progress_bar=True,
-        normalize_embeddings=True,
-    )
-    print(f"Embedded in {time.time() - start:.0f} s, vector size {len(vectors[0])}")
+    vectors = embed_with_cache(model_key, [prefix + chunk_to_text(c) for c in chunks], model)
 
     QDRANT_PATH.mkdir(parents=True, exist_ok=True)
     client = QdrantClient(path=str(QDRANT_PATH))
@@ -95,7 +165,7 @@ def build_index(model_key: str, model=None) -> None:
     client.upsert(
         collection_name=name,
         points=[
-            models.PointStruct(id=i, vector=vector.tolist(), payload=chunk)
+            models.PointStruct(id=i, vector=vector, payload=chunk)
             for i, (chunk, vector) in enumerate(zip(chunks, vectors))
         ],
     )
@@ -156,4 +226,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()

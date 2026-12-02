@@ -9,10 +9,11 @@ no PDFs and no internet. If a test fails after you change some code, the code ch
 broke behaviour that used to work.
 """
 from src.ingest.chunk import chunk_page, is_heading
-from src.ingest.clean import clean_document, normalise_text
+from src.ingest.clean import clean_document, normalise_text, remove_web_menus
 from src.ingest.extract import page_quality
 from src.retrieve.hybrid import reciprocal_rank_fusion
 from src.retrieve.text_utils import telugu_stem, tokenize
+from src.retrieve.schemes import auto_scheme_filter, detect_schemes, detect_topic_schemes, expansion_variant
 from src.retrieve.transliterate import detect_query_type, to_telugu_script
 
 
@@ -94,3 +95,53 @@ def test_query_types():
 def test_transliteration_of_common_words():
     assert to_telugu_script("enta dabbu vastundi") == "ఎంత డబ్బు వస్తుంది"
     assert to_telugu_script("pension") == "pension"            # English words in documents are kept
+
+
+def test_english_words_inside_romanized_questions_stay_english():
+    # stress test 1 Dec 2026: "treatment" became "త్రెఅత్మెంత్" and "age" became "అగె"
+    assert to_telugu_script("age limit entha") == "age limit ఎంత"
+    assert to_telugu_script("card unte treatment free") == "card ఉంటే treatment free"
+    assert to_telugu_script("enni dabbulu") == "ఎన్ని డబ్బులు"
+
+
+# ---------- schemes.py ----------
+def test_misspelled_and_telugu_scheme_names_are_recognised():
+    assert detect_schemes("kalyan laxmi amount") == ["Kalyana Lakshmi / Shaadi Mubarak"]
+    assert detect_schemes("aasra pension widow") == ["Cheyutha Pension"]
+    assert detect_schemes("pmkisan installment") == ["PM-KISAN"]
+    assert detect_schemes("వృద్ధాప్య పింఛను ఎంత?") == ["Cheyutha Pension"]
+    assert detect_schemes("Which IPL team will win?") == []
+
+
+def test_auto_filter_only_when_exactly_one_scheme_is_named():
+    assert auto_scheme_filter("Gruha Jyothi free units") == "Gruha Jyothi"
+    assert auto_scheme_filter("Aarogyasri vs PM-JAY coverage") is None     # two schemes
+    assert auto_scheme_filter("how much money will i get?") is None        # no scheme
+
+
+def test_expansion_adds_the_other_language():
+    extra = expansion_variant("వృద్ధాప్య పింఛను ఎంత ఇస్తారు?")
+    assert "Aasara pension" in extra and "old age" in extra
+
+
+def test_topic_words_point_to_a_scheme_when_none_is_named():
+    question = "My daughter is getting married next month. What help can we get?"
+    assert detect_topic_schemes(question) == ["Kalyana Lakshmi / Shaadi Mubarak"]
+    assert detect_topic_schemes("Which IPL team will win?") == []
+    assert detect_topic_schemes("How do I apply for a passport?") == []
+
+
+def test_web_page_menu_is_removed_but_pdf_tables_are_not():
+    menu = ["About", "(https://a.gov.in)", "(https://b.gov.in)", "(https://c.gov.in)", "Health",
+            "Camps", "Who is Who", "Contact Us", "Documents", "Tenders", "Feedback(3.0)", "Hospitals",
+            "Rajiv Aarogyasri Scheme provides cover upto Rs. 10 lakhs in a year."]
+    assert remove_web_menus(menu) == ["Rajiv Aarogyasri Scheme provides cover upto Rs. 10 lakhs in a year."]
+    table = ["Old Age", "1000/-", "2016/-", "Widow", "1000/-", "2016/-", "Disabled", "1500/-", "3016/-"]
+    assert remove_web_menus(table) == table          # no links -> not a web page -> untouched
+
+
+def test_small_last_piece_of_a_page_is_merged():
+    text = "\n".join(["word " * 20] * 20)              # 400 words on one page
+    chunks, _ = chunk_page(text, 350, "")
+    assert len(chunks) == 1                            # 50 leftover words are merged, not a new chunk
+
