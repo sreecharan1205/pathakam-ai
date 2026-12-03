@@ -52,6 +52,12 @@ REFUSAL_THRESHOLD = 0.30     # best reranker score needed to attempt an answer (
 SCHEME_QUESTION_THRESHOLD = 0.0
 DUPLICATE_OVERLAP = 0.7      # word overlap above which two passages count as near-duplicates
 MAX_PER_DOCUMENT = 2         # at most this many of the TOP_N passages from one document
+# For a question about one scheme, the best passage of each of that scheme's OWN documents
+# (its government orders and guidelines) is always included, up to this many documents.
+# Stress test run 3: 280 of the 402 chunks are budget speeches, which pass every scheme filter.
+# When the reranker could not read a scanned GO ("AaSara pensions 4re meant ..." scored 0.01),
+# budget speech pages took all 5 slots and the 2019 GO with the current pension rules was lost.
+SCHEME_DOCUMENT_SLOTS = 3
 
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
 AADHAAR = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
@@ -132,6 +138,44 @@ def limit_per_document(scored: list[tuple[dict, float]], top_n: int = TOP_N,
     return sorted(chosen, key=lambda pair: pair[1], reverse=True)
 
 
+def select_passages(scored: list[tuple[dict, float]], scheme: str | None = None,
+                    top_n: int = TOP_N, per_document: int = MAX_PER_DOCUMENT,
+                    scheme_slots: int = SCHEME_DOCUMENT_SLOTS) -> list[tuple[dict, float]]:
+    """Choose the TOP_N passages for the LLM from the reranked candidates.
+    With a scheme: first the best passage from each of the scheme's own documents (at most
+    scheme_slots documents, in score order), then the best of the rest (budget speeches
+    included), never more than per_document from one document. The scheme's own passages
+    come first in the list, because they are the official source for its rules and amounts.
+    Without a scheme, or if none of its documents was found: the old rule (limit_per_document)."""
+    own = [pair for pair in scored if scheme and pair[0].get("scheme") == scheme]
+    if not own:
+        return limit_per_document(scored, top_n, per_document)
+    first, seen_docs = [], set()
+    for chunk, score in own:
+        doc = chunk.get("doc_id", chunk["chunk_id"])
+        if doc not in seen_docs:
+            first.append((chunk, score))
+            seen_docs.add(doc)
+        if len(first) == min(scheme_slots, top_n):
+            break
+    counts = {doc: 1 for doc in seen_docs}
+    taken = {chunk["chunk_id"] for chunk, _ in first}
+    rest, skipped = [], []
+    for chunk, score in scored:
+        if len(first) + len(rest) == top_n:
+            break
+        if chunk["chunk_id"] in taken:
+            continue
+        doc = chunk.get("doc_id", chunk["chunk_id"])
+        if counts.get(doc, 0) < per_document:
+            rest.append((chunk, score))
+            counts[doc] = counts.get(doc, 0) + 1
+        else:
+            skipped.append((chunk, score))
+    rest += skipped[: top_n - len(first) - len(rest)]
+    return first + sorted(rest, key=lambda pair: pair[1], reverse=True)
+
+
 class Answerer:
     """Loads search, reranker and LLM once; answers many questions."""
 
@@ -146,10 +190,11 @@ class Answerer:
         self.reranker = reranker
         self.llm = llm or LLMClient()
 
-    def answer(self, question: str, language: str = "auto", scheme: str | None = None,
-               history: list[dict] | None = None) -> dict:
-        """Answer one question. history = the earlier turns of the conversation, oldest first:
-        [{"role": "user" | "assistant", "content": ..., "language": ...}] (see conversation.py)."""
+    def retrieve(self, question: str, language: str = "auto", scheme: str | None = None,
+                 history: list[dict] | None = None) -> dict:
+        """Steps 1-5: understand the question, search, rerank and choose the passages.
+        Uses no LLM tokens unless there is a conversation (then the follow-up is rewritten).
+        Also used on its own by scripts/retrieval_check.py."""
         timings = {}
         start = time.time()
         question = mask_personal_info(validate_question(question))
@@ -181,24 +226,41 @@ class Answerer:
         else:
             rerank_queries = [question] + [v for v in variants if v != extra]   # not the keyword list
         reranked = rerank_with_variants(self.reranker, rerank_queries, candidates)
-        passages_scored = limit_per_document(drop_near_duplicates(reranked))
+        reranked = drop_near_duplicates(reranked)
+        passages_scored = select_passages(reranked, search_scheme)
         timings["rerank"] = time.time() - t
+        return {"question": question, "history": history, "standalone": standalone,
+                "rewrite_method": rewrite_method, "rewrite_tokens": rewrite_tokens,
+                "query_type": query_type, "variants": variants, "search_scheme": search_scheme,
+                "about_schemes": about_schemes, "threshold": threshold, "lang": lang,
+                "passages_scored": passages_scored, "reranked": reranked,
+                "timings": timings, "start": start}
+
+    def answer(self, question: str, language: str = "auto", scheme: str | None = None,
+               history: list[dict] | None = None) -> dict:
+        """Answer one question. history = the earlier turns of the conversation, oldest first:
+        [{"role": "user" | "assistant", "content": ..., "language": ...}] (see conversation.py)."""
+        found = self.retrieve(question, language, scheme, history)
+        question, history, standalone = found["question"], found["history"], found["standalone"]
+        lang, search_scheme, threshold = found["lang"], found["search_scheme"], found["threshold"]
+        passages_scored, timings, start = found["passages_scored"], found["timings"], found["start"]
+        top_score = max((score for _, score in passages_scored), default=0.0)
 
         result = {
             "request_id": uuid.uuid4().hex,
             "question_masked": question,
-            "query_type": query_type,
+            "query_type": found["query_type"],
             "answer_language": lang,
-            "query_variants": variants,
+            "query_variants": found["variants"],
             "standalone_question": standalone,
-            "rewrite_method": rewrite_method,        # none | llm | fallback
-            "rewrite_tokens": rewrite_tokens,
+            "rewrite_method": found["rewrite_method"],   # none | llm | fallback
+            "rewrite_tokens": found["rewrite_tokens"],
             "history_turns": len(history),
             "scheme_filter": search_scheme,
-            "about_schemes": about_schemes,
+            "about_schemes": found["about_schemes"],
             "refusal_threshold": threshold,
             "retrieved": [{"chunk_id": c["chunk_id"], "score": round(s, 4)} for c, s in passages_scored],
-            "top_score": round(passages_scored[0][1], 4) if passages_scored else 0.0,
+            "top_score": round(top_score, 4),
             "refused": False,
             "refusal_reason": None,
             "answer": "",
@@ -211,7 +273,7 @@ class Answerer:
             "repaired_citations": [],
             "raw_answer": "",                        # the LLM's text before the citation check
         }
-        main_scheme = passages_scored[0][0]["scheme"] if passages_scored else search_scheme
+        main_scheme = passages_scored[0][0].get("scheme") if passages_scored else search_scheme
 
         def refuse(reason: str) -> dict:
             result.update(refused=True, refusal_reason=reason,
@@ -221,7 +283,7 @@ class Answerer:
             return result
 
         # 6. evidence check BEFORE calling the LLM (SAF-1)
-        if not passages_scored or passages_scored[0][1] < threshold:
+        if not passages_scored or top_score < threshold:
             return refuse("low_retrieval_score")
 
         # 7. generate

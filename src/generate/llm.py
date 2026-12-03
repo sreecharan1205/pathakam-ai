@@ -50,6 +50,11 @@ PROVIDERS = {
         "key_env": "SARVAM_API_KEY",
         "model": os.getenv("SARVAM_MODEL", "sarvam-m"),
         "min_tokens": 2000,
+        # sarvam-105b "thinks" by default and the thinking counts toward max_tokens. In stress
+        # test run 3 it used all 2000 tokens on thinking and returned an empty answer twice, so
+        # the fallback failed exactly when Groq ran out. The passages do the work here, so
+        # thinking is switched off (null), as Sarvam's documentation suggests.
+        "extra_body": {"reasoning_effort": None},
     },
 }
 PROVIDER_ORDER = [p.strip() for p in os.getenv("LLM_PROVIDER_ORDER", "groq,sarvam").split(",") if p.strip()]
@@ -107,14 +112,16 @@ class LLMClient:
               model: str | None = None) -> LLMResult:
         cfg = PROVIDERS[name]
         model = model or cfg["model"]
-        extra = {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") and model != cfg["model"] else None
+        extra = dict(cfg.get("extra_body") or {})
+        if model.startswith("openai/gpt-oss") and model != cfg["model"]:
+            extra["reasoning_effort"] = "low"        # the quick model: little thinking needed
         start = time.time()
         response = self.clients[name].chat.completions.create(
             model=model,
             messages=messages,
             max_tokens=max(max_tokens, cfg.get("min_tokens", 0)),
             temperature=temperature,
-            extra_body=extra,
+            extra_body=extra or None,
         )
         text = THINKING.sub("", response.choices[0].message.content or "").strip()
         if not text:

@@ -10,6 +10,7 @@ from src.generate.answer import (
     limit_per_document,
     mask_personal_info,
     rerank_with_variants,
+    select_passages,
     validate_question,
 )
 from src.generate.citations import check_answer
@@ -243,3 +244,44 @@ def test_one_document_cannot_fill_all_five_slots():
     assert len(chosen) == 5
     assert sum(c["doc_id"] == "guidelines_2014" for c, _ in chosen) == 4   # 2 + 2 refills
     assert "go19" in [c["chunk_id"] for c, _ in chosen]
+
+
+def chunk(chunk_id, doc_id, scheme):
+    return {"chunk_id": chunk_id, "doc_id": doc_id, "scheme": scheme}
+
+
+PENSION = "Cheyutha Pension"
+
+
+def test_scheme_documents_keep_a_place_when_the_reranker_cannot_read_them():
+    # stress test run 3 (en05, ro02, cm04): the scanned GOs scored ~0.01, budget speech pages
+    # ~0.4, and the 2019 GO with the current pension rules was not in the top 5
+    budget = [(chunk(f"budget_{i}", f"budget_{i}", "Multiple"), 0.4 - i / 100) for i in range(6)]
+    own = [(chunk("g14_p04", "guidelines_2014", PENSION), 0.0096),
+           (chunk("g14_p01", "guidelines_2014", PENSION), 0.0090),
+           (chunk("go19_p01", "go_2019", PENSION), 0.0080),
+           (chunk("go19_p02", "go_2019", PENSION), 0.0057),
+           (chunk("beedi_p01", "beedi_2017", PENSION), 0.0050)]
+    chosen = [c["chunk_id"] for c, _ in select_passages(budget + own, PENSION)]
+    assert chosen[:3] == ["g14_p04", "go19_p01", "beedi_p01"]     # one from each own document, first
+    assert chosen[3:] == ["budget_0", "budget_1"]                  # then the best of the rest
+    assert len(chosen) == 5
+
+
+def test_without_a_scheme_the_old_rule_applies():
+    scored = [(chunk(f"c{i}", "same_doc", "Multiple"), 0.9 - i / 10) for i in range(3)] + \
+             [(chunk("other", "other_doc", "Multiple"), 0.1)]
+    assert select_passages(scored, None) == limit_per_document(scored)
+
+
+def test_scheme_without_its_own_documents_in_the_candidates():
+    scored = [(chunk(f"b{i}", f"budget_{i}", "Multiple"), 0.5 - i / 10) for i in range(5)]
+    assert select_passages(scored, "Mahalakshmi") == limit_per_document(scored)
+
+
+def test_high_scoring_own_pages_can_also_fill_the_remaining_slots():
+    own = [(chunk(f"g{i}", "guidelines", PENSION), 0.9 - i / 100) for i in range(4)]
+    budget = [(chunk("budget", "budget", "Multiple"), 0.2)]
+    chosen = [c["chunk_id"] for c, _ in select_passages(own + budget, PENSION)]
+    assert chosen[0] == "g0"                                       # the reserved slot
+    assert sorted(chosen) == ["budget", "g0", "g1", "g2", "g3"]    # 2 per document, then refills

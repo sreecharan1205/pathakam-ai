@@ -101,9 +101,38 @@ test set is re-run after every change.
 | 23 | sc01 "I am a 60 year old widow…" | "You are a widow aged 60, above the minimum of 18" was removed | 60 comes from the question (not money, so harmless); 18 is "1B" in the scanned GO | Numbers the user states about themselves may be repeated (money amounts from the question still only to correct them); "1B" is also read as 18 |
 | 24 | ad03 "…am I eligible for PM-KISAN?" | NO_ANSWER | The question has no personal details to judge eligibility | Prompt: if the user asks whether they are eligible without details, list the eligibility rules and exclusions instead |
 
-## Stress test, run 3
+## Stress test, run 3 (3 Dec 2026)
 
-To be filled in.
+Same questions, after fixes 20-24 and the new chat-style answers. The run **stopped after 58 of
+the 70 questions**: Groq's free daily tokens ran out, and the Sarvam fallback failed too (#32).
+
+| Measure | Run 2 (70 questions) | Run 3 (first 58) |
+|---|---|---|
+| Should-refuse questions refused | 11 / 11 | 7 / 7 |
+| Wrong refusals | 10 | 6 (2 of them because no LLM was available) |
+| Open questions (judged by hand) | 5 | 5 |
+| Median / 90th percentile response time | 3.9 s / 5.8 s | 3.4 s / 5.7 s |
+| Tokens per answered question | ~3,200 | ~3,800 |
+
+Fixed by run 3: en03 and rc01 (pension amounts, fix #20) and mu01 (one document crowding the
+others out, fix #21). **New failures:** en05 and sc03, which run 2 answered: fix #20 had a side
+effect (#31).
+
+**te02 was marked "ok" but is wrong.** Asked how much the old age pension is, it answered with
+the 2014 age rule (65) and a list of documents, and no amount: the 2019 GO (Rs.2,016, age 57) was
+missing again (#31). The stress test only checks *whether* the bot answered or refused, not
+whether the answer is right. Checking correctness is the job of the evaluation suite (Phase 5).
+
+| # | Question (id) | What went wrong | Root cause | Fix |
+|---|---|---|---|---|
+| 31 | en05 "minimum age for old age pension", ro02, cm04, te02 (pension amounts), sc03 "daughter's wedding, poor SC family" | NO_ANSWER. The document with the answer (2019 Aasara GO: age 57, Rs.2,016; 2018 Kalyana Lakshmi GO: Rs.1,00,116) was not in the top 5. For en05 a budget-speech page about anganwadi children scored 0.41 and the Aasara pages 0.01 | Fix #20 reranks with the plain question only, and the reranker cannot read the scanned GOs ("AaSara pensions 4re meant only disadvantaged farnilies"). 280 of the 402 chunks are budget speeches, which pass every scheme filter, so they took every slot | For a question about one scheme, the best passage from each of that scheme's **own documents** (up to 3) always gets a place, listed first; the other slots go to the best of the rest (`select_passages`). New `scripts/retrieval_check.py` shows the chosen passages, before and after, **without using LLM tokens** |
+| 32 | ad02, ad03 (the last two questions) | "llm_unavailable": Groq was out of tokens, and Sarvam returned an empty answer twice | sarvam-105b "thinks" by default and its thinking counts toward the 2,000-token limit; with a ~3,800-token prompt it used them all on thinking | Thinking is switched off for Sarvam (`reasoning_effort: null`, as Sarvam's documentation suggests); a test checks the request |
+| 33 | The whole run | Only 58 of 70 questions fit in one day | The chat-style prompt and answers use ~3,800 tokens per question; 200,000 a day is about 52 questions | A full run now takes two days: the stress test already continues where it stopped (run it again without options the next day). Retrieval changes are checked first with `retrieval_check.py`, which is free |
+
+**Checking fix #31 without the LLM** (`python scripts/retrieval_check.py`, 3 Dec 2026): for the
+8 pension and Kalyana Lakshmi questions, the document that holds the answer is now in the top 5
+for **8 / 8** questions, compared with **3 / 8** with the run 3 code. Whether the answers are
+then right is checked in run 4.
 
 ## Deployment (Phase 4, 2 Dec 2026)
 
