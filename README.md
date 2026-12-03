@@ -4,6 +4,9 @@ A Telugu–English question-answering assistant for government welfare schemes a
 
 Ask a question in Telugu, English, a mix of both, or Telugu typed in English letters. Pathakam AI finds the answer in official scheme documents, replies in your language, and cites the document and page behind every fact. If the documents don't contain the answer, it says so instead of guessing.
 
+**Try it live: [pathakam-ai.streamlit.app](https://pathakam-ai.streamlit.app/?lang=en)** (free hosting:
+if nobody has used it for a while, it takes a minute or two to wake up).
+
 ## Status
 
 🚧 Work in progress — the project is being built step by step.
@@ -54,8 +57,10 @@ See [docs/failure_analysis.md](docs/failure_analysis.md) for every failure found
 
 ## Free online demo
 
-The chat also runs as a Streamlit app, so it can be hosted for free on Streamlit Community Cloud
-(see "Decisions" for why it uses the smaller e5-small search model there).
+The chat also runs as a Streamlit app, hosted for free on Streamlit Community Cloud at
+https://pathakam-ai.streamlit.app (see "Decisions" for why it uses the smaller e5-small search
+model there). Each visitor can ask 5 questions a minute and 40 a day, and the app answers at most
+300 a day, which keeps it inside the free LLM allowance.
 
 Run it on your laptop (from the project folder, with `.venv` active):
 
