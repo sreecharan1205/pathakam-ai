@@ -1,0 +1,49 @@
+# Streamlit settings for the demo (demo/streamlit_app.py): the muggu colours of the React app.
+[theme]
+base = "light"
+primaryColor = "#b8322a"            # kumkum: buttons, the selected language
+backgroundColor = "#edf1ea"         # limewash
+secondaryBackgroundColor = "#e3e9df"
+textColor = "#23281f"
+borderColor = "#cfd6c8"
+baseRadius = "medium"
+showSidebarBorder = true
+font = "Mandali, sans-serif"           # a Telugu typeface made for reading on screens
+headingFont = "Ponnala, Mandali, serif"
+
+# The fonts are served with the app from demo/static/ (SIL Open Font License, from Fontsource)
+[[theme.fontFaces]]
+family = "Mandali"
+url = "app/static/mandali-telugu-400-normal.woff2"
+weight = 400
+unicodeRange = "U+0951-0952,U+0964-0965,U+0C00-0C7F,U+1CDA,U+1CF2,U+200C-200D,U+25CC"
+
+[[theme.fontFaces]]
+family = "Mandali"
+url = "app/static/mandali-latin-400-normal.woff2"
+weight = 400
+unicodeRange = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+
+[[theme.fontFaces]]
+family = "Ponnala"
+url = "app/static/ponnala-telugu-400-normal.woff2"
+weight = 400
+unicodeRange = "U+0951-0952,U+0964-0965,U+0C00-0C7F,U+1CDA,U+1CF2,U+200C-200D,U+25CC"
+
+[[theme.fontFaces]]
+family = "Ponnala"
+url = "app/static/ponnala-latin-400-normal.woff2"
+weight = 400
+unicodeRange = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+
+
+[client]
+toolbarMode = "minimal"             # visitors see no developer menu
+
+[server]
+headless = true
+enableStaticServing = true          # serves demo/static/ (the fonts)
+fileWatcherType = "none"            # do not watch the big data files for changes
+
+[browser]
+gatherUsageStats = false

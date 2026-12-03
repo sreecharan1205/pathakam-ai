@@ -48,8 +48,26 @@ Ask a question in Telugu, English, a mix of both, or Telugu typed in English let
 | 1 Dec 2026 | Citation check adds a missing citation when the number is in another given passage, instead of deleting the sentence | A correct answer was refused only because the model cited 2 of the 3 passages it used |
 | 2 Dec 2026 | Interface language is a Telugu / English toggle for the whole site; the "answer in" option was removed and every answer comes back in the language and script of the question (Telugu script, Telugu in English letters, or English) | Showing every label in both languages was cluttered; people read the interface in the language they are comfortable in but ask questions however they type. Replaces the answer-language toggle of UI-3 |
 | 2 Dec 2026 | Multi-turn chat: the website sends the last 3 exchanges; a small model (Groq openai/gpt-oss-20b, its own free allowance) rewrites a follow-up into a standalone question for search; the bot asks for missing personal details before judging eligibility | Follow-ups like "evaru arhulu?" have no scheme name, so search found nothing; a standalone question ("Who is eligible for PM-KISAN?") finds the right pages. If the small model fails, the previous question is joined to the new one |
+| 2 Dec 2026 | Free public demo on Streamlit Community Cloud (demo/streamlit_app.py), using the same Python pipeline, with multilingual-e5-small instead of bge-m3; its vectors are made once on Colab and committed with chunks.jsonl | Hugging Face Docker and Gradio Spaces now need a paid plan and Render's free 512 MB cannot hold the models. Streamlit's free machine (up to about 2.7 GB) fits e5-small (0.5 GB) and the reranker, but not bge-m3 (2.3 GB) |
 
 See [docs/failure_analysis.md](docs/failure_analysis.md) for every failure found and how it was fixed.
+
+## Free online demo
+
+The chat also runs as a Streamlit app, so it can be hosted for free on Streamlit Community Cloud
+(see "Decisions" for why it uses the smaller e5-small search model there).
+
+Run it on your laptop (from the project folder, with `.venv` active):
+
+```
+pip install streamlit
+python -m src.retrieve.dense --build --model e5-small
+streamlit run demo/streamlit_app.py
+```
+
+To deploy: Python 3.11, main file `demo/streamlit_app.py`, and `GROQ_API_KEY` and `SARVAM_API_KEY`
+in the app's Secrets. The packages it installs are in `demo/requirements.txt`. The fonts in
+`demo/static/` are Mandali and Ponnala (SIL Open Font License).
 
 ## AI tools
 

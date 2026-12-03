@@ -10,10 +10,11 @@ HOW TO USE (about 5 minutes):
     2. Menu "Runtime" -> "Change runtime type" -> choose "T4 GPU" -> "Save".
     3. Click the folder icon on the left -> the "upload" icon -> pick
        data\\chunks\\chunks.jsonl from the project folder. Wait until it appears in the list.
-    4. Paste this WHOLE file into the first cell and press Shift + Enter.
-       It takes 1-3 minutes and then downloads "embeddings_bge-m3.jsonl" to your Downloads folder.
+    4. Paste this WHOLE file into the first cell. To make the small model for the Streamlit
+       deployment, change MODEL_KEY = "bge-m3" to MODEL_KEY = "e5-small" (below). Press Shift + Enter.
+       It takes 1-3 minutes and then downloads "embeddings_<model>.jsonl" to your Downloads folder.
     5. Move that file into the project's data\\index\\ folder (replace the old one).
-    6. On the laptop:   python -m src.retrieve.dense --build
+    6. On the laptop:   python -m src.retrieve.dense --build --model <model>   (bge-m3 or e5-small)
        It should say "402 chunks already embedded (cache), 0 to embed" and save the index
        in a few seconds, without loading the model.
 
@@ -23,10 +24,18 @@ The text and fingerprint (key) of each chunk are made EXACTLY as in src/retrieve
 import hashlib
 import json
 
-MODEL_NAME = "BAAI/bge-m3"
-MAX_TOKENS = 1024
+# Which model to embed with. Change MODEL_KEY to "e5-small" for the free Streamlit deployment
+# (a 0.5 GB model instead of 2.3 GB). Must match MODELS in src/retrieve/dense.py.
+MODEL_KEY = "bge-m3"
+MODELS = {
+    "bge-m3": {"name": "BAAI/bge-m3", "doc_prefix": "", "max_tokens": 1024},
+    "e5-base": {"name": "intfloat/multilingual-e5-base", "doc_prefix": "passage: ", "max_tokens": 512},
+    "e5-small": {"name": "intfloat/multilingual-e5-small", "doc_prefix": "passage: ", "max_tokens": 512},
+}
+MODEL_NAME = MODELS[MODEL_KEY]["name"]
+MAX_TOKENS = MODELS[MODEL_KEY]["max_tokens"]
 CHUNKS_FILE = "chunks.jsonl"
-OUTPUT_FILE = "embeddings_bge-m3.jsonl"
+OUTPUT_FILE = f"embeddings_{MODEL_KEY}.jsonl"
 
 
 def chunk_to_text(chunk: dict) -> str:          # same as dense.chunk_to_text
@@ -39,7 +48,7 @@ def text_key(text: str) -> str:                 # same as dense.text_key
 
 def embed_all(model, chunks: list[dict]) -> list[str]:
     """Return the cache lines ({"key", "vector"}) for every chunk."""
-    texts = [chunk_to_text(c) for c in chunks]   # bge-m3 needs no prefix
+    texts = [MODELS[MODEL_KEY]["doc_prefix"] + chunk_to_text(c) for c in chunks]   # e5 needs "passage: "
     vectors = model.encode(texts, batch_size=16, normalize_embeddings=True, show_progress_bar=True)
     return [json.dumps({"key": text_key(t), "vector": [round(float(x), 6) for x in v]})
             for t, v in zip(texts, vectors)]

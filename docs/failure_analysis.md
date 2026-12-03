@@ -104,3 +104,14 @@ test set is re-run after every change.
 ## Stress test, run 3
 
 To be filled in.
+
+## Deployment (Phase 4, 2 Dec 2026)
+
+| # | What went wrong | Why | Fix |
+|---|---|---|---|
+| 25 | The planned free host (a Hugging Face Docker Space) is no longer free | Hugging Face now needs a paid plan for Docker and Gradio Spaces on CPU; only ZeroGPU Gradio Spaces stay free, for accounts older than 30 days. Render's free tier has 512 MB of memory, less than one model | Streamlit Community Cloud (free, up to about 2.7 GB of memory) with a Streamlit version of the chat, `demo/streamlit_app.py`, reusing the same Python pipeline |
+| 26 | bge-m3 does not fit next to the reranker on the free machine | bge-m3 is 2.3 GB; with PyTorch and the reranker the app would pass 2.7 GB and be restarted | The demo uses multilingual-e5-small (0.5 GB), chosen with the `PATHAKAM_EMBEDDING_MODEL` setting. Its vectors are made once on Colab and committed, so the free machine never embeds the 402 chunks. The laptop keeps bge-m3 |
+| 27 | Installing PyTorch from the normal package index would download about 2.5 GB | On Linux, the default PyTorch includes the graphics-card (CUDA) libraries, which the free machine cannot use | `demo/requirements.txt` takes the CPU-only build from PyTorch's own index (`torch==2.15.0+cpu`) |
+| 28 | In the first Streamlit screenshots, icons showed as words: "thumb_up", "expand_more", "double_arrow_right" | My CSS set the Telugu font on every Streamlit element, including the icons, which are letters drawn by an icon font | The fonts are set in the theme (`.streamlit/config.toml`) instead, so Streamlit applies them to text only |
+| 29 | Telugu fonts loaded from Google Fonts did not appear in my test browser | The test machine could not reach Google Fonts; any visitor whose network is slow or blocks that site would see the same fallback font | Mandali and Ponnala (open licence) are served by the app itself from `demo/static/` |
+| 30 | The title and the language switch were hidden under Streamlit's top bar | Streamlit's bar is fixed at the top and covers about 3 rem; my page started at 1.2 rem | The page now starts below the bar (3.2 rem) |

@@ -39,7 +39,9 @@ from qdrant_client import QdrantClient, models
 
 from src.retrieve.text_utils import load_chunks
 
-QDRANT_PATH = Path("data/index/qdrant")
+# Both can be changed with environment variables, e.g. for the free Streamlit deployment, which
+# has only 2.7 GB of memory: PATHAKAM_EMBEDDING_MODEL=e5-small, PATHAKAM_QDRANT_PATH=/tmp/qdrant
+QDRANT_PATH = Path(os.getenv("PATHAKAM_QDRANT_PATH", "data/index/qdrant"))
 ALL_SCHEMES = "Multiple"   # chunks tagged "Multiple" (budget speeches) pass every scheme filter
 
 # The embedding models we compare (experiment E2). e5 models expect "query: " / "passage: "
@@ -49,7 +51,7 @@ MODELS = {
     "e5-base": {"name": "intfloat/multilingual-e5-base", "query_prefix": "query: ", "doc_prefix": "passage: "},
     "e5-small": {"name": "intfloat/multilingual-e5-small", "query_prefix": "query: ", "doc_prefix": "passage: "},
 }
-DEFAULT_MODEL = "bge-m3"
+DEFAULT_MODEL = os.getenv("PATHAKAM_EMBEDDING_MODEL", "bge-m3")
 MAX_TOKENS = 1024        # longest input read (bge-m3); e5 models are capped at their own 512
 # Gentle settings. On 1 Dec 2026 the laptop CRASHED twice while embedding: first with 8 chunks at
 # a time on every core, then even with 2 at a time on half the cores (after ~1 minute). The same
